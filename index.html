@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>可編輯語音輸入範例</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; line-height: 1.6; max-width: 800px; margin: 0 auto; }
+        
+        button:focus, textarea:focus { outline: 3px solid #0056b3; outline-offset: 2px; }
+        
+        #status-indicator { margin-left: 10px; font-weight: bold; display: none; }
+        .listening #status-indicator { display: inline; color: #d32f2f; }
+        
+        /* 修改：輸入區域樣式 */
+        .input-group { margin-top: 15px; }
+        
+        /* 最終結果顯示為可編輯的 Textarea */
+        #final-result { 
+            width: 100%; 
+            height: 150px; 
+            padding: 10px; 
+            border: 1px solid #ccc; 
+            border-radius: 4px; 
+            font-size: 16px; 
+            line-height: 1.5;
+            resize: vertical; /* 允許垂直調整大小 */
+            box-sizing: border-box;
+        }
+
+        /* 暫時性結果顯示區 (尚未確認的灰色字) */
+        #interim-result {
+            min-height: 1.5em;
+            color: #666; 
+            font-style: italic; 
+            font-size: 0.9em;
+            margin-top: 5px;
+            padding-left: 5px;
+            border-left: 3px solid #eee;
+        }
+    </style>
+</head>
+<body>
+
+<main>
+    <h1>可編輯語音輸入測試</h1>
+    
+    <p style="font-size: 0.9em; color: #666;">
+        <small>說明：您可以隨時編輯下方文字框的內容，新的語音輸入將會自動接續在後方。</small>
+    </p>
+
+    <div class="controls">
+        <button id="toggleBtn" aria-pressed="false" aria-describedby="status-indicator">
+            開始語音輸入
+        </button>
+        <span id="status-indicator" role="status">正在錄音...</span>
+    </div>
+
+    <div class="input-group">
+        <label for="final-result" class="visually-hidden" style="display:none;">識別結果</label>
+        <textarea id="final-result" placeholder="請點擊按鈕開始說話，識別結果將顯示於此，您也可以直接打字編輯..."></textarea>
+        
+        <div id="interim-result" aria-live="polite"></div>
+    </div>
+</main>
+
+<script>
+    'use strict';
+
+    (function() {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const toggleBtn = document.getElementById('toggleBtn');
+        // 修改：取得新的 DOM 元素
+        const finalTextArea = document.getElementById('final-result');
+        const interimDiv = document.getElementById('interim-result');
+        const statusIndicator = document.getElementById('status-indicator');
+        const controlsDiv = document.querySelector('.controls');
+
+        if (!SpeechRecognition) {
+            finalTextArea.value = "錯誤：您的瀏覽器不支援 Web Speech API。";
+            finalTextArea.disabled = true;
+            toggleBtn.disabled = true;
+            return;
+        }
+
+        const recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = 'cmn-Hant-TW';
+
+        let isListening = false;
+
+        toggleBtn.addEventListener('click', () => {
+            if (isListening) {
+                stopRecognition();
+            } else {
+                startRecognition();
+            }
+        });
+
+        function startRecognition() {
+            try {
+                recognition.start();
+                isListening = true;
+                updateUIState(true);
+                // 聚焦到文字框，方便使用者邊說邊修
+                finalTextArea.focus();
+            } catch (e) {
+                console.error("無法啟動錄音:", e);
+            }
+        }
+
+        function stopRecognition() {
+            recognition.stop();
+            isListening = false;
+            updateUIState(false);
+            interimDiv.textContent = ''; // 停止時清空暫存區
+        }
+
+        function updateUIState(listening) {
+            toggleBtn.setAttribute('aria-pressed', listening);
+            toggleBtn.textContent = listening ? "停止語音輸入" : "開始語音輸入";
+            
+            if (listening) {
+                controlsDiv.classList.add('listening');
+            } else {
+                controlsDiv.classList.remove('listening');
+            }
+        }
+
+        recognition.onresult = (event) => {
+            let interimContent = '';
+            let newFinalContent = '';
+
+            for (let i = event.resultIndex; i < event.results.length; ++i) {
+                const transcript = event.results[i][0].transcript;
+                
+                if (event.results[i].isFinal) {
+                    // 邏輯核心修改：
+                    // 這裡不再依賴全域變數，而是直接獲取此次「新增」的完整句
+                    newFinalContent += transcript;
+                } else {
+                    interimContent += transcript;
+                }
+            }
+
+            // 1. 處理最終確認的文字
+            if (newFinalContent) {
+                // 將新辨識到的句子追加到 Textarea 現有內容的後方
+                // 這樣不會覆蓋使用者剛剛手動打的字
+                finalTextArea.value += newFinalContent;
+                
+                // 自動捲動到底部
+                finalTextArea.scrollTop = finalTextArea.scrollHeight;
+                
+                // 可選：觸發 input 事件，如果之後有綁定其他前端框架 (Vue/React) 會需要
+                finalTextArea.dispatchEvent(new Event('input'));
+            }
+
+            // 2. 處理暫時性文字 (顯示在下方 div，不干擾 Textarea 游標)
+            interimDiv.textContent = interimContent;
+        };
+
+        recognition.onerror = (event) => {
+            console.error("語音識別錯誤", event.error);
+            stopRecognition();
+            interimDiv.style.color = 'red';
+            interimDiv.textContent = "發生錯誤：" + event.error;
+        };
+
+        recognition.onend = () => {
+            if (isListening) {
+                stopRecognition();
+            }
+        };
+    })();
+</script>
+
+</body>
+</html>
